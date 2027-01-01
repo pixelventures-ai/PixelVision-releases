@@ -1,0 +1,67 @@
+# Puts out one version of PixelVision for Mac. Started by hand. It uses nothing of anybody else's, and no secret.
+#   draft   takes the three files out of a draft, holds each against its sum below, and makes the draft of the release with them
+#   public  holds the files of that draft against the sums once more, and shows the release to everybody
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: draft, public or latest
+        type: choice
+        options: [draft, public, latest]
+        required: true
+      from:
+        description: For draft, the number of the draft that has the files
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      WHAT: ${{ inputs.what }}
+      FROM: ${{ inputs.from }}
+      TAG: v1.2.1
+      SUMS: |
+        662fc70c48366f64704ab7c46ee35adaef40b1cf57613ebc009245903ddc0deb  PixelVision.dmg
+        48e8a4f569d9f3e85645727bdf0d00dc79abfc1823f0d011df3b361f3c157105  PixelVision.zip
+        8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e  ffmpeg-9.0.2.tar.xz
+      WORDS: |
+        PixelVision records any app, one window or your whole screen, and turns what you say into text on your own Mac.
+
+        **What changed in 1.2.1:** When your AI opens a page in its own browser to check something, it can record that again. In 1.2.0 the recording didn't start, and the AI got the message "PixelVision's extension did not begin in its own browser." Version 1.2.0 updates itself. Once you have 1.2.1, ask your AI to record again.
+
+        **You need** a Mac with an Apple chip and macOS 15 or newer.
+
+        **To install it,** download `PixelVision.dmg`, open it, and drag PixelVision to Applications. Everything else is on https://pixelvision.pixelventures.ai/mac
+
+        `PixelVision.zip` is the same app. PixelVision uses it to update itself. `ffmpeg-9.0.2.tar.xz` is the source code of FFmpeg, unchanged: PixelVision comes with FFmpeg to make videos, and its license asks for the source to be available.
+
+        Signed by Pixel Ventures LLC and checked by Apple.
+    steps:
+      - name: The files against their sums, and GitHub's own sums of them
+        run: |
+          set -euo pipefail
+          mkdir files; printf '%s' "$SUMS" > sums
+          same() { gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' | sort > theirs; sort sums | diff - theirs && echo "GitHub has these three files, each with its sum"; }
+          if [ "$WHAT" = draft ]; then
+            [[ "$FROM" =~ ^[0-9]+$ ]] || { echo "which draft?"; exit 1; }
+            gh api "repos/$REPO/releases/$FROM/assets" -q '.[] | "\(.id) \(.name)"' | while read -r id name; do gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$id" > "files/$name"; done
+            [ "$(ls files | wc -l)" = 3 ]; (cd files && sha256sum -c ../sums)
+            printf '%s' "$WORDS" > words
+            gh release create "$TAG" files/PixelVision.dmg files/PixelVision.zip files/ffmpeg-9.0.2.tar.xz --repo "$REPO" --target main --draft --title 'PixelVision 1.2.1 for Mac' --notes-file words > /dev/null
+            same
+          elif [ "$WHAT" = latest ]; then
+            same
+            gh release edit "$TAG" --repo "$REPO" --latest > /dev/null
+            echo "it is the latest"
+          else
+            same
+            gh release edit "$TAG" --repo "$REPO" --draft=false --latest=false > /dev/null
+            echo "it is out"
+          fi
