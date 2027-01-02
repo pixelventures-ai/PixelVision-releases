@@ -1,0 +1,67 @@
+# Puts out one version of PixelVision for Mac. Started by hand. It uses nothing of anybody else's, and no secret.
+#   draft   takes the three files out of a draft, holds each against its sum below, and makes the draft of the release with them
+#   public  holds the files of that draft against the sums once more, and shows the release to everybody
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: draft, public or latest
+        type: choice
+        options: [draft, public, latest]
+        required: true
+      from:
+        description: For draft, the number of the draft that has the files
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      WHAT: ${{ inputs.what }}
+      FROM: ${{ inputs.from }}
+      TAG: v1.2.2
+      SUMS: |
+        2b82dfa3984976c46bd56348c43749727f845d1716088bf5f3a604e76efc6305  PixelVision.dmg
+        169172d053ecd0c4f3d734edd0c9caf0901d32df319f7d270cfca56f2b88b50e  PixelVision.zip
+        8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e  ffmpeg-9.0.2.tar.xz
+      WORDS: |
+        PixelVision records any app, one window or your whole screen, and turns what you say into text on your own Mac.
+
+        **What changed in 1.2.2:** If you're on a team, a recording only goes to the folder you were shown when you started it. If more people can see that folder by the time it uploads, it stays on your Mac and you choose who sees it. If you pause and close something right before you resume, it can't show up in the video anymore. Until now it could, for up to a second. What appears right after you press Stop stays out too. If a folder's "What goes online" is set to "Words and page activity, no pictures", the AI summary no longer gets the contents of failed web requests. Some secret keys and one-time codes used to stay in the page activity, such as a code in a field called "sms_code". Those are taken out now.
+
+        **You need** a Mac with an Apple chip and macOS 15 or newer.
+
+        **To install it,** download `PixelVision.dmg`, open it, and drag PixelVision to Applications. Everything else is on https://pixelvision.pixelventures.ai/mac
+
+        `PixelVision.zip` is the same app. PixelVision uses it to update itself. `ffmpeg-9.0.2.tar.xz` is the source code of FFmpeg, unchanged: PixelVision comes with FFmpeg to make videos, and its license asks for the source to be available.
+
+        Signed by Pixel Ventures LLC and checked by Apple.
+    steps:
+      - name: The files against their sums, and GitHub's own sums of them
+        run: |
+          set -euo pipefail
+          mkdir files; printf '%s' "$SUMS" > sums
+          same() { gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' | sort > theirs; sort sums | diff - theirs && echo "GitHub has these three files, each with its sum"; }
+          if [ "$WHAT" = draft ]; then
+            [[ "$FROM" =~ ^[0-9]+$ ]] || { echo "which draft?"; exit 1; }
+            gh api "repos/$REPO/releases/$FROM/assets" -q '.[] | "\(.id) \(.name)"' | while read -r id name; do gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$id" > "files/$name"; done
+            [ "$(ls files | wc -l)" = 3 ]; (cd files && sha256sum -c ../sums)
+            printf '%s' "$WORDS" > words
+            gh release create "$TAG" files/PixelVision.dmg files/PixelVision.zip files/ffmpeg-9.0.2.tar.xz --repo "$REPO" --target main --draft --title 'PixelVision 1.2.2 for Mac' --notes-file words > /dev/null
+            same
+          elif [ "$WHAT" = latest ]; then
+            same
+            gh release edit "$TAG" --repo "$REPO" --latest > /dev/null
+            echo "it is the latest"
+          else
+            same
+            gh release edit "$TAG" --repo "$REPO" --draft=false --latest=false > /dev/null
+            echo "it is out"
+          fi
